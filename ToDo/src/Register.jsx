@@ -1,6 +1,7 @@
 import React, { useState } from "react";
 import { ArrowRight, Check, Eye, EyeOff, Sparkles } from "lucide-react";
 import { useNavigate, Link } from "react-router-dom";
+import { login, signup } from "./services/authService";
 
 export default function Register() {
   const navigate = useNavigate();
@@ -18,15 +19,21 @@ export default function Register() {
     });
   };
 
-  const handleSubmit = (e) => {
+  const handleSubmit = async (e) => {
     e.preventDefault();
-
-    // Backend/JWT authentication will be connected here later.
-    navigate("/");
+    try {
+      const res = await login(form);
+      localStorage.setItem("token", res.data.token);
+      localStorage.setItem("user", JSON.stringify(res.data.user));
+      navigate("/", { replace: true });
+    } catch (err) {
+      alert(err.response?.data?.message || "Unable to sign in.");
+    }
   };
 
   return (
     <div className="auth-page">
+      <div className="auth-grid" aria-hidden="true" />
 
       <div className="auth-orb one"></div>
       <div className="auth-orb two"></div>

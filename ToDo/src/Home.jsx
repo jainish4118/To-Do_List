@@ -1,5 +1,4 @@
-import React, { useMemo, useState } from "react";
-import { createRoot } from "react-dom/client";
+import React, { useEffect, useMemo, useState } from "react";
 import {
   Activity,
   ArrowRight,
@@ -38,65 +37,112 @@ import {
   YAxis
 } from "recharts";
 import {
-  BrowserRouter,
   Link,
-  Navigate,
-  Route,
-  Routes,
   useNavigate
 } from "react-router-dom";
 import "./index.css";
+import { getTasks, createTask, updateTask, deleteTask } from "./services/taskService";
+import { getDashboard, getWeekly, getMonthly } from "./services/analyticsService";
+import { getMe } from "./services/authService";
 
-const initialTasks = [
-  { id: 1, title: "Finish project UI", category: "Development", priority: "High", time: "10:30 AM", date: "Today", done: true },
-  { id: 2, title: "Study React hooks", category: "Study", priority: "Medium", time: "12:00 PM", date: "Today", done: false },
-  { id: 3, title: "Workout / Walk", category: "Personal", priority: "Low", time: "06:30 PM", date: "Today", done: false },
-  { id: 4, title: "Prepare database schema", category: "Development", priority: "High", time: "08:00 PM", date: "Today", done: false },
-  { id: 5, title: "Read 20 pages", category: "Personal", priority: "Low", time: "09:30 PM", date: "Tomorrow", done: false }
-];
-
-const activity = [
-  ["Task completed", "Finish project UI", "10 min ago", "success"],
-  ["Task created", "Prepare database schema", "42 min ago", "accent"],
-  ["Task edited", "Study React hooks", "1 hr ago", "muted"],
-  ["Task completed", "Morning planning", "2 hrs ago", "success"]
-];
-
-const weeklyData = [
-  { day: "Mon", completed: 5, created: 7 },
-  { day: "Tue", completed: 7, created: 9 },
-  { day: "Wed", completed: 4, created: 6 },
-  { day: "Thu", completed: 8, created: 8 },
-  { day: "Fri", completed: 6, created: 10 },
-  { day: "Sat", completed: 9, created: 11 },
-  { day: "Sun", completed: 7, created: 8 }
-];
-
-function Layout({ children }) {
-  const [dark, setDark] = useState(true);
+function Layout({ children, tasks = [], activities = [], user = null }) {
+  const [dark, setDark] = useState(() => localStorage.getItem("todo-theme") !== "light");
+  const [showNotifications, setShowNotifications] = useState(false);
   const navigate = useNavigate();
+
+  useEffect(() => {
+    const handleTheme = () => setDark(localStorage.getItem("todo-theme") !== "light");
+    window.addEventListener("todo-theme-change", handleTheme);
+    return () => window.removeEventListener("todo-theme-change", handleTheme);
+  }, []);
+
+  const toggleTheme = () => {
+    const next = dark ? "light" : "dark";
+    localStorage.setItem("todo-theme", next);
+    window.dispatchEvent(new Event("todo-theme-change"));
+  };
+
+  const pending = tasks.filter(task => !task.completed);
+  const dueToday = pending.filter(task => {
+    if (!task.dueDate) return false;
+    return new Date(task.dueDate).toDateString() === new Date().toDateString();
+  });
+
+  const initials = user?.name
+    ? user.name.split(" ").map(part => part[0]).join("").slice(0, 2).toUpperCase()
+    : "TO";
 
   return (
     <div className={dark ? "app dark" : "app light"}>
       <header className="topbar">
-        <button className="brand" onClick={() => navigate("/")}>
+        <button className="brand" onClick={() => navigate("/")} aria-label="Go to home">
           <span className="brand-mark"><Check size={17} strokeWidth={3} /></span>
           <span>todo<span className="brand-dot">.</span></span>
         </button>
 
-        <nav className="nav-links">
-          <Link to="/">Home</Link>
-          <a href="#tasks">List</a>
-          <a href="#analytics">Analytics</a>
-          <a href="#settings">Settings</a>
+        <nav className="nav-links" aria-label="Primary navigation">
+          <Link className="nav-link active" to="/">Home</Link>
+          <a className="nav-link" href="#tasks">List</a>
+          <a className="nav-link" href="#analytics">Analytics</a>
+          <a className="nav-link" href="#settings">Settings</a>
         </nav>
 
         <div className="top-actions">
-          <button className="icon-btn" onClick={() => setDark(!dark)} title="Theme">
+          <button className="icon-btn" onClick={toggleTheme} title={dark ? "Switch to light mode" : "Switch to dark mode"}>
             {dark ? <Sun size={18} /> : <Moon size={18} />}
           </button>
-          <button className="icon-btn notification"><Bell size={18} /><span /></button>
-          <button className="avatar" onClick={() => navigate("/signup")}>JD</button>
+
+          <div className="notification-wrap">
+            <button
+              className={`icon-btn notification ${showNotifications ? "active" : ""}`}
+              onClick={() => setShowNotifications(prev => !prev)}
+              title="Notifications"
+              aria-label="Open notifications"
+            >
+              <Bell size={18} />
+              {(pending.length > 0 || dueToday.length > 0) && <span />}
+            </button>
+
+            {showNotifications && (
+              <div className="notification-popover">
+                <div className="popover-head">
+                  <div><span className="popover-kicker">TODAY</span><strong>Notifications</strong></div>
+                  <span className="notification-count">{pending.length}</span>
+                </div>
+
+                <div className="notification-summary">
+                  <div><strong>{dueToday.length}</strong><span>due today</span></div>
+                  <div><strong>{pending.length}</strong><span>pending</span></div>
+                </div>
+
+                <div className="notification-list">
+                  {dueToday.slice(0, 3).map(task => (
+                    <button key={task._id} className="notification-item" onClick={() => { setShowNotifications(false); document.getElementById("tasks")?.scrollIntoView({ behavior: "smooth" }); }}>
+                      <span className="notification-icon urgent"><Clock3 size={14}/></span>
+                      <span><strong>{task.title}</strong><small>Due today{task.time ? ` · ${task.time}` : ""}</small></span>
+                    </button>
+                  ))}
+                  {dueToday.length === 0 && activities.slice(0, 3).map((item, i) => (
+                    <div key={i} className="notification-item static">
+                      <span className="notification-icon"><Activity size={14}/></span>
+                      <span><strong>{item.taskTitle || "Workspace activity"}</strong><small>{item.type || "Updated"}</small></span>
+                    </div>
+                  ))}
+                  {dueToday.length === 0 && !activities.length && (
+                    <div className="notification-empty"><Bell size={18}/><span>You're all caught up.</span></div>
+                  )}
+                </div>
+
+                <button className="popover-footer" onClick={() => { setShowNotifications(false); document.getElementById("tasks")?.scrollIntoView({ behavior: "smooth" }); }}>
+                  View task list <ArrowRight size={14}/>
+                </button>
+              </div>
+            )}
+          </div>
+
+          <button className="avatar" onClick={() => { document.getElementById("settings")?.scrollIntoView({ behavior: "smooth" }); }} title="Quick settings">
+            {initials}
+          </button>
         </div>
       </header>
 
@@ -104,69 +150,119 @@ function Layout({ children }) {
     </div>
   );
 }
-
 function Home() {
-  const [tasks, setTasks] = useState(initialTasks);
+  const [tasks, setTasks] = useState([]);
+  const [dashboard, setDashboard] = useState(null);
+  const [weeklyData, setWeeklyData] = useState([]);
+  const [activities, setActivities] = useState([]);
+  const [user, setUser] = useState(null);
+  const [loading, setLoading] = useState(true);
+  const [error, setError] = useState("");
   const [query, setQuery] = useState("");
   const [filter, setFilter] = useState("All");
   const [showModal, setShowModal] = useState(false);
   const [editing, setEditing] = useState(null);
+  const [quickPanel, setQuickPanel] = useState(null);
+  const navigate = useNavigate();
 
-  const completed = tasks.filter(t => t.done).length;
+  const completed = tasks.filter(t => t.completed).length;
   const pending = tasks.length - completed;
   const percentage = tasks.length ? Math.round((completed / tasks.length) * 100) : 0;
+
+  useEffect(() => {
+    const load = async () => {
+      try {
+        const [taskRes, dashRes, weekRes, meRes] = await Promise.all([
+          getTasks(), getDashboard(), getWeekly(), getMe()
+        ]);
+        setTasks(taskRes.data.tasks || []);
+        setDashboard(dashRes.data.stats || null);
+        setActivities(dashRes.data.activities || []);
+        setWeeklyData(weekRes.data.weekly || []);
+        setUser(meRes.data.user || null);
+      } catch (err) {
+        if (err.response?.status === 401) {
+          localStorage.removeItem("token");
+          localStorage.removeItem("user");
+          navigate("/register", { replace: true });
+          return;
+        }
+        setError(err.response?.data?.message || "Unable to load your workspace.");
+      } finally {
+        setLoading(false);
+      }
+    };
+    load();
+  }, []);
 
   const filteredTasks = useMemo(() => {
     return tasks.filter(t => {
       const matchesSearch = t.title.toLowerCase().includes(query.toLowerCase());
       const matchesFilter =
         filter === "All" ||
-        (filter === "Completed" && t.done) ||
-        (filter === "Pending" && !t.done) ||
+        (filter === "Completed" && t.completed) ||
+        (filter === "Pending" && !t.completed) ||
         t.category === filter;
       return matchesSearch && matchesFilter;
     });
   }, [tasks, query, filter]);
 
-  const toggleTask = id => {
-    setTasks(prev => prev.map(t => t.id === id ? { ...t, done: !t.done } : t));
+  const refresh = async () => {
+    const [taskRes, dashRes, weekRes] = await Promise.all([getTasks(), getDashboard(), getWeekly()]);
+    setTasks(taskRes.data.tasks || []);
+    setDashboard(dashRes.data.stats || null);
+    setActivities(dashRes.data.activities || []);
+    setWeeklyData(weekRes.data.weekly || []);
   };
 
-  const deleteTask = id => setTasks(prev => prev.filter(t => t.id !== id));
+  const toggleTask = async task => {
+    try { await updateTask(task._id, { completed: !task.completed }); await refresh(); }
+    catch (err) { setError(err.response?.data?.message || "Could not update task."); }
+  };
 
-  const saveTask = data => {
-    if (editing) {
-      setTasks(prev => prev.map(t => t.id === editing.id ? { ...t, ...data } : t));
-    } else {
-      setTasks(prev => [...prev, {
-        ...data,
-        id: Date.now(),
-        done: false,
-        date: "Today"
-      }]);
+  const removeTask = async id => {
+    try { await deleteTask(id); await refresh(); }
+    catch (err) { setError(err.response?.data?.message || "Could not delete task."); }
+  };
+
+  const saveTask = async data => {
+    try {
+      if (editing) await updateTask(editing._id, data);
+      else await createTask(data);
+      await refresh();
+      setEditing(null);
+      setShowModal(false);
+    } catch (err) {
+      setError(err.response?.data?.message || "Could not save task.");
     }
-    setEditing(null);
-    setShowModal(false);
   };
+
+  if (loading) return (
+    <Layout tasks={[]} activities={[]} user={user}>
+      <div className="page"><div className="loading-screen">Loading your workspace<span className="loading-dots">...</span></div></div>
+    </Layout>
+  );
 
   return (
-    <div className="page">
+    <Layout tasks={tasks} activities={activities} user={user}>
+      <div className="page">
+      {error && <div className="error-banner">{error}<button onClick={() => setError("")}><X size={14}/></button></div>}
       <section className="hero section">
         <div>
           <div className="eyebrow"><Sparkles size={14} /> PERSONAL PRODUCTIVITY</div>
-          <h1>Good evening, Jainish<span>.</span></h1>
+          <h1>Welcome , {user?.name?.split(" ")[0] || "there"}<span>.</span></h1>
           <p>Stay focused. Turn small actions into meaningful progress.</p>
         </div>
         <div className="date-card">
           <CalendarDays size={18} />
-          <div><strong>Wednesday</strong><span>26 August 2026</span></div>
+          <div><strong>{new Date().toLocaleDateString("en-US", { weekday: "long" })}</strong><span>{new Date().toLocaleDateString("en-US", { day: "numeric", month: "long", year: "numeric" })}</span></div>
         </div>
       </section>
 
       <section className="stats-row section">
-        <Stat label="Total tasks" value={tasks.length} icon={<ListTodo />} />
-        <Stat label="Completed" value={completed} icon={<CheckCircle2 />} accent />
-        <Stat label="Pending" value={pending} icon={<Clock3 />} />
+        <Stat label="Total tasks" value={dashboard?.total ?? tasks.length} icon={<ListTodo />} />
+        <Stat label="Completed" value={dashboard?.completed ?? completed} icon={<CheckCircle2 />} accent />
+        <Stat label="Pending" value={dashboard?.pending ?? pending} icon={<Clock3 />} />
         <Stat label="Completion" value={`${percentage}%`} icon={<BarChart3 />} accent />
       </section>
 
@@ -219,13 +315,19 @@ function Home() {
         <div className="panel activity-panel">
           <PanelHeading icon={<Activity />} title="Activity" action="View all" />
           <div className="activity-list">
-            {activity.map(([type, title, time, state], i) => (
+            {activities.map((item, i) => {
+              const type = item.type;
+              const title = item.taskTitle;
+              const state = item.type === "completed" ? "success" : "accent";
+              const time = new Date(item.createdAt).toLocaleString();
+              return (
               <div className="activity-item" key={i}>
                 <span className={`activity-icon ${state}`}>{state === "success" ? <Check size={13}/> : <Activity size={13}/>}</span>
                 <div><strong>{title}</strong><span>{type}</span></div>
                 <time>{time}</time>
               </div>
-            ))}
+            );
+            })}
           </div>
         </div>
       </section>
@@ -262,19 +364,19 @@ function Home() {
           </div>
 
           {filteredTasks.map(task => (
-            <div className={`task-row ${task.done ? "completed-row" : ""}`} key={task.id}>
+            <div className={`task-row ${task.completed ? "completed-row" : ""}`} key={task._id}>
               <div className="task-name">
-                <button className={`check-box ${task.done ? "checked" : ""}`} onClick={() => toggleTask(task.id)}>
-                  {task.done && <Check size={14}/>}
+                <button className={`check-box ${task.completed ? "checked" : ""}`} onClick={() => toggleTask(task)}>
+                  {task.completed && <Check size={14}/>}
                 </button>
-                <div><strong>{task.title}</strong><span>{task.done ? "Completed" : "In progress"}</span></div>
+                <div><strong>{task.title}</strong><span>{task.completed ? "Completed" : "In progress"}</span></div>
               </div>
               <span className="category">{task.category}</span>
               <span className={`priority ${task.priority.toLowerCase()}`}>{task.priority}</span>
-              <span className="task-time">{task.date}<small>{task.time}</small></span>
+              <span className="task-time">{task.dueDate ? new Date(task.dueDate).toLocaleDateString() : "No date"}<small>{formatTaskTime(task.time)}</small></span>
               <div className="row-actions">
                 <button className="edit" onClick={() => { setEditing(task); setShowModal(true); }}><Edit3 size={16}/></button>
-                <button className="delete" onClick={() => deleteTask(task.id)}><Trash2 size={16}/></button>
+                <button className="delete" onClick={() => removeTask(task._id)}><Trash2 size={16}/></button>
                 <button><MoreHorizontal size={16}/></button>
               </div>
             </div>
@@ -298,12 +400,16 @@ function Home() {
         </div>
 
         <div className="panel quick-panel">
-          <PanelHeading icon={<Settings />} title="Quick settings" action="" />
+          <div className="quick-panel-head">
+            <div><span className="quick-kicker"><Settings size={13}/> WORKSPACE</span><h3>Quick settings</h3></div>
+            <span className="settings-live">LIVE</span>
+          </div>
+          <p className="quick-panel-copy">Personalize your workspace without leaving the dashboard.</p>
           <div className="settings-list">
-            <button><User size={17}/> Profile <ArrowRight size={15}/></button>
-            <button><Bell size={17}/> Reminders <ArrowRight size={15}/></button>
-            <button><CalendarDays size={17}/> Categories <ArrowRight size={15}/></button>
-            <button><Moon size={17}/> Appearance <ArrowRight size={15}/></button>
+            <button onClick={() => setQuickPanel("profile")}><span className="setting-icon blue"><User size={16}/></span><span><strong>Profile</strong><small>{user?.email || "Account details"}</small></span><ArrowRight size={15}/></button>
+            <button onClick={() => setQuickPanel("reminders")}><span className="setting-icon amber"><Bell size={16}/></span><span><strong>Reminders</strong><small>Daily focus alerts</small></span><ArrowRight size={15}/></button>
+            <button onClick={() => setQuickPanel("categories")}><span className="setting-icon violet"><CalendarDays size={16}/></span><span><strong>Categories</strong><small>Organize your tasks</small></span><ArrowRight size={15}/></button>
+            <button onClick={() => setQuickPanel("appearance")}><span className="setting-icon cyan"><Moon size={16}/></span><span><strong>Appearance</strong><small>Theme & visual mode</small></span><ArrowRight size={15}/></button>
           </div>
         </div>
       </section>
@@ -312,10 +418,15 @@ function Home() {
         <span>todo.</span> Built for focus · {new Date().getFullYear()}
       </footer>
 
+      {quickPanel && (
+        <QuickSettingsModal type={quickPanel} user={user} tasks={tasks} onClose={() => setQuickPanel(null)} />
+      )}
+
       {showModal && (
         <TaskModal task={editing} onClose={() => { setShowModal(false); setEditing(null); }} onSave={saveTask}/>
       )}
-    </div>
+      </div>
+    </Layout>
   );
 }
 
@@ -337,15 +448,128 @@ function PanelHeading({ icon, title, action }) {
   );
 }
 
+function QuickSettingsModal({ type, user, tasks, onClose }) {
+  const [reminders, setReminders] = useState(() => localStorage.getItem("todo-reminders") !== "off");
+  const [reminderTime, setReminderTime] = useState(() => localStorage.getItem("todo-reminder-time") || "09:00");
+  const [dark, setDark] = useState(() => localStorage.getItem("todo-theme") !== "light");
+
+  const changeTheme = (nextDark) => {
+    setDark(nextDark);
+    localStorage.setItem("todo-theme", nextDark ? "dark" : "light");
+    window.dispatchEvent(new Event("todo-theme-change"));
+  };
+
+  const saveReminder = (enabled, time) => {
+    localStorage.setItem("todo-reminders", enabled ? "on" : "off");
+    localStorage.setItem("todo-reminder-time", time);
+    setReminders(enabled);
+    setReminderTime(time);
+  };
+
+  const titles = {
+    profile: "Your profile",
+    reminders: "Reminder center",
+    categories: "Task categories",
+    appearance: "Appearance"
+  };
+
+  return (
+    <div className="quick-modal-backdrop" onMouseDown={onClose}>
+      <div className="quick-modal" onMouseDown={e => e.stopPropagation()}>
+        <div className="quick-modal-head">
+          <div><span className="quick-kicker"><Settings size={13}/> QUICK SETTINGS</span><h2>{titles[type]}</h2></div>
+          <button className="icon-btn" onClick={onClose}><X size={17}/></button>
+        </div>
+
+        {type === "profile" && (
+          <div className="profile-settings">
+            <div className="profile-hero"><div className="profile-avatar">{user?.name?.split(" ").map(p => p[0]).join("").slice(0,2).toUpperCase() || "TO"}</div><div><strong>{user?.name || "Todo user"}</strong><span>{user?.email || "Your account"}</span></div></div>
+            <div className="profile-stats"><div><span>Tasks</span><strong>{tasks.length}</strong></div><div><span>Completed</span><strong>{tasks.filter(t => t.completed).length}</strong></div><div><span>Pending</span><strong>{tasks.filter(t => !t.completed).length}</strong></div></div>
+            <button className="danger-btn" onClick={() => { localStorage.removeItem("token"); localStorage.removeItem("user"); window.location.href = "/register"; }}><LogOut size={16}/> Sign out</button>
+          </div>
+        )}
+
+        {type === "reminders" && (
+          <div className="quick-form">
+            <div className="setting-card"><div><strong>Daily reminders</strong><small>Get a gentle nudge to review unfinished tasks.</small></div><button className={`switch ${reminders ? "on" : ""}`} onClick={() => saveReminder(!reminders, reminderTime)} aria-label="Toggle reminders"><span/></button></div>
+            <label>Reminder time<input type="time" value={reminderTime} disabled={!reminders} onChange={e => saveReminder(reminders, e.target.value)} /></label>
+            <div className="info-note"><Bell size={15}/><span>Reminder preferences are saved on this device.</span></div>
+          </div>
+        )}
+
+        {type === "categories" && (
+          <div className="category-settings">
+            <p>Use categories to keep different areas of your life separated.</p>
+            <div className="category-chips"><span>Development</span><span>Study</span><span>Personal</span><span>Work</span></div>
+            <div className="info-note"><CalendarDays size={15}/><span>New task categories can be selected from the task editor.</span></div>
+          </div>
+        )}
+
+        {type === "appearance" && (
+          <div className="appearance-settings">
+            <p>Choose the visual mode for your productivity workspace.</p>
+            <div className="theme-choice-grid">
+              <button className={!dark ? "theme-choice selected" : "theme-choice"} onClick={() => changeTheme(false)}><span className="theme-preview light-preview"/><strong>Light</strong><small>Clean & bright</small></button>
+              <button className={dark ? "theme-choice selected" : "theme-choice"} onClick={() => changeTheme(true)}><span className="theme-preview dark-preview"/><strong>Dark</strong><small>Focused & immersive</small></button>
+            </div>
+          </div>
+        )}
+      </div>
+    </div>
+  );
+}
+
+function parseTaskTime(value) {
+  const fallback = { hour: "10", minute: "00", meridiem: "AM" };
+  if (!value) return fallback;
+  const raw = String(value).trim();
+  const match = raw.match(/^(\d{1,2}):(\d{2})(?:\s*(AM|PM))?$/i);
+  if (!match) return fallback;
+  let hour = Number(match[1]);
+  const minute = match[2];
+  const explicitMeridiem = match[3]?.toUpperCase();
+  const meridiem = explicitMeridiem || (hour >= 12 ? "PM" : "AM");
+  hour = hour % 12 || 12;
+  return { hour: String(hour).padStart(2, "0"), minute, meridiem };
+}
+
+function formatTaskTime(value) {
+  if (!value) return "No time";
+  const raw = String(value).trim();
+  const match = raw.match(/^(\d{1,2}):(\d{2})(?:\s*(AM|PM))?$/i);
+  if (!match) return raw;
+  let hour = Number(match[1]);
+  const minute = match[2];
+  const meridiem = match[3]?.toUpperCase() || (hour >= 12 ? "PM" : "AM");
+  hour = hour % 12 || 12;
+  return `${hour}:${minute} ${meridiem}`;
+}
+
 function TaskModal({ task, onClose, onSave }) {
+  const parsed = parseTaskTime(task?.time);
+
   const [form, setForm] = useState({
     title: task?.title || "",
     category: task?.category || "Development",
     priority: task?.priority || "Medium",
-    time: task?.time || "10:00 AM"
+    hour: parsed.hour,
+    minute: parsed.minute,
+    meridiem: parsed.meridiem,
+    dueDate: task?.dueDate ? new Date(task.dueDate).toISOString().slice(0, 10) : "",
   });
 
   const update = (key, value) => setForm(prev => ({ ...prev, [key]: value }));
+
+  const handleSave = () => {
+    const time = `${form.hour}:${form.minute} ${form.meridiem}`;
+    onSave({
+      title: form.title.trim(),
+      category: form.category,
+      priority: form.priority,
+      time,
+      dueDate: form.dueDate,
+    });
+  };
 
   return (
     <div className="modal-backdrop" onMouseDown={onClose}>
@@ -354,54 +578,59 @@ function TaskModal({ task, onClose, onSave }) {
           <div><div className="eyebrow"><Plus size={14}/> TASK</div><h2>{task ? "Edit task" : "Add new task"}</h2></div>
           <button className="icon-btn" onClick={onClose}><X size={18}/></button>
         </div>
-        <label>Task title<input value={form.title} onChange={e => update("title", e.target.value)} placeholder="What needs to be done?" autoFocus /></label>
-        <div className="form-grid">
-          <label>Category<select value={form.category} onChange={e => update("category", e.target.value)}><option>Development</option><option>Study</option><option>Personal</option><option>Work</option></select></label>
-          <label>Priority<select value={form.priority} onChange={e => update("priority", e.target.value)}><option>Low</option><option>Medium</option><option>High</option></select></label>
-        </div>
-        <label>Time<input value={form.time} onChange={e => update("time", e.target.value)} /></label>
-        <button className="primary-btn full" disabled={!form.title.trim()} onClick={() => onSave(form)}><Plus size={18}/> {task ? "Save changes" : "Create task"}</button>
-      </div>
-    </div>
-  );
-}
 
-function AuthShell({ signup = false }) {
-  const navigate = useNavigate();
-  return (
-    <div className="auth-page">
-      <div className="auth-orb one"/><div className="auth-orb two"/>
-      <div className="auth-card">
-        <button className="brand auth-brand" onClick={() => navigate("/")}><span className="brand-mark"><Check size={17}/></span>todo<span className="brand-dot">.</span></button>
-        <div className="eyebrow"><Sparkles size={14}/> PRODUCTIVITY SPACE</div>
-        <h1>{signup ? "Create your account." : "Welcome back."}</h1>
-        <p>{signup ? "Start organizing your work with a calmer, smarter todo space." : "Sign in and continue where you left off."}</p>
-        {signup && <label>Full name<input placeholder="Your name"/></label>}
-        <label>Email<input type="email" placeholder="you@example.com"/></label>
-        <label>Password<input type="password" placeholder="••••••••"/></label>
-        {signup && <label>Confirm password<input type="password" placeholder="••••••••"/></label>}
-        <button className="primary-btn full" onClick={() => navigate("/")}>{signup ? "Create account" : "Sign in"} <ArrowRight size={17}/></button>
-        <button className="auth-link" onClick={() => navigate(signup ? "/register" : "/signup")}>
-          {signup ? "Already have an account? Sign in" : "New here? Create an account"}
+        <label>Task title
+          <input value={form.title} onChange={e => update("title", e.target.value)} placeholder="What needs to be done?" autoFocus />
+        </label>
+
+        <div className="form-grid">
+          <label>Category
+            <select value={form.category} onChange={e => update("category", e.target.value)}>
+              <option>Development</option><option>Study</option><option>Personal</option><option>Work</option>
+            </select>
+          </label>
+          <label>Priority
+            <select value={form.priority} onChange={e => update("priority", e.target.value)}>
+              <option>Low</option><option>Medium</option><option>High</option>
+            </select>
+          </label>
+        </div>
+
+        <div className="form-grid">
+          <label>Due date
+            <input type="date" value={form.dueDate} onChange={e => update("dueDate", e.target.value)} />
+          </label>
+
+          <label>Time
+            <div className="time-picker">
+              <select className="time-select" value={form.hour} onChange={e => update("hour", e.target.value)} aria-label="Hour">
+                {Array.from({ length: 12 }, (_, i) => {
+                  const value = String(i + 1).padStart(2, "0");
+                  return <option key={value} value={value}>{value}</option>;
+                })}
+              </select>
+              <span className="time-separator">:</span>
+              <select className="time-select" value={form.minute} onChange={e => update("minute", e.target.value)} aria-label="Minute">
+                {Array.from({ length: 60 }, (_, i) => {
+                  const value = String(i).padStart(2, "0");
+                  return <option key={value} value={value}>{value}</option>;
+                })}
+              </select>
+              <select className="time-meridiem" value={form.meridiem} onChange={e => update("meridiem", e.target.value)} aria-label="AM or PM">
+                <option value="AM">AM</option>
+                <option value="PM">PM</option>
+              </select>
+            </div>
+          </label>
+        </div>
+
+        <button className="primary-btn full" disabled={!form.title.trim()} onClick={handleSave}>
+          <Plus size={18}/> {task ? "Save changes" : "Create task"}
         </button>
       </div>
     </div>
   );
 }
 
-function App() {
-  return (
-    <Routes>
-      <Route path="/" element={<Layout><Home /></Layout>} />
-      <Route path="/register" element={<AuthShell />} />
-      <Route path="/signup" element={<AuthShell signup />} />
-      <Route path="*" element={<Navigate to="/" replace />} />
-    </Routes>
-  );
-}
 
-createRoot(document.getElementById("root")).render(
-  <BrowserRouter>
-    <App />
-  </BrowserRouter>
-);
+export default Home;

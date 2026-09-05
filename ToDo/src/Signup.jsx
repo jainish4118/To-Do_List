@@ -7,6 +7,7 @@ import {
   Sparkles
 } from "lucide-react";
 import { useNavigate, Link } from "react-router-dom";
+import { login, signup } from "./services/authService";
 
 export default function Signup() {
   const navigate = useNavigate();
@@ -28,20 +29,25 @@ export default function Signup() {
     });
   };
 
-  const handleSubmit = (e) => {
+  const handleSubmit = async (e) => {
     e.preventDefault();
-
     if (form.password !== form.confirmPassword) {
       alert("Passwords do not match.");
       return;
     }
-
-    // Backend/MongoDB registration will be connected here later.
-    navigate("/");
+    try {
+      const res = await signup({ name: form.name, email: form.email, password: form.password });
+      localStorage.setItem("token", res.data.token);
+      localStorage.setItem("user", JSON.stringify(res.data.user));
+      navigate("/", { replace: true });
+    } catch (err) {
+      alert(err.response?.data?.message || "Unable to create account.");
+    }
   };
 
   return (
     <div className="auth-page">
+      <div className="auth-grid" aria-hidden="true" />
 
       <div className="auth-orb one"></div>
       <div className="auth-orb two"></div>
